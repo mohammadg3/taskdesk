@@ -1,0 +1,32 @@
+name: Taskdesk Kit regression 604
+
+on:
+  push:
+    branches: [codex/verify-604]
+
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    name: Handoff regression (${{ matrix.os }})
+    if: github.repository == 'mohammadg3/taskdesk'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 03905fbf168c583b7aa7efe3f11f64a72cebf2d2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Run the #604 CLI regression
+        run: |
+          test "$(git rev-parse HEAD)" = '03905fbf168c583b7aa7efe3f11f64a72cebf2d2'
+          node --version
+          node --test --test-reporter=spec --test-name-pattern='^taskdesk handoff --brief / --command / --open$' kit/test/token-budget.test.mjs
