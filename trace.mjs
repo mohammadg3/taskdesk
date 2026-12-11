@@ -75,7 +75,7 @@ try {
   stream.stdout.on('data', d => { streamText += d; });
   stream.stderr.on('data', d => { if (streamText.length < 1000) console.log(String(d).trim()); });
   server = createServer((req, res) => {
-    if (req.url === '/api/version') return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    if (req.url === '/api/version') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ mode:'mac', version:'0.5.139' }));
 
     if (req.url === '/probe-command') {
       browserReady = true;
@@ -139,10 +139,15 @@ try {
     }
   }
   console.log('Permission helper launch route:', route);
+  let lastSnapshot;
   const visible = await until(async () => {
-    const state = relevant(await snap());
+    lastSnapshot = await snap();
+    const state = relevant(lastSnapshot);
     return state.settingsFrontmost && state.settings.length && state.helper.length && state;
-  }, 'System Settings or the permission panel was not visible');
+  }, 'System Settings or the permission panel was not visible').catch(error => {
+    console.log('Last native snapshot:', JSON.stringify(lastSnapshot));
+    throw error;
+  });
   console.log('Idle panel:', JSON.stringify(visible));
   if (!visible.eventPosting) throw new Error('Runner cannot send native input');
   await delay(11500);
