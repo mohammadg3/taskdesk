@@ -1,12 +1,12 @@
 name: Taskdesk 1438 macOS native input
 on:
   push:
-    branches: [codex/verify-1438-macos]
+    branches: [codex/verify-1438-macos-intel]
 permissions:
   contents: read
 jobs:
   native-click:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -34,4 +34,5 @@ jobs:
           cp probe.mjs taskdesk/issue-1438-probe.mjs
           cd taskdesk
           node issue-1438-probe.mjs "$RUNNER_TEMP/native-click"
+
 
