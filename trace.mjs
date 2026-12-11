@@ -13,8 +13,9 @@ const source = '/Applications/Taskdesk.app/Contents/MacOS/Taskdesk';
 const results = path.join(process.env.RUNNER_TEMP, 'taskdesk-1538');
 mkdirSync(results, { recursive: true });
 const predicate = 'process != "log" AND (eventMessage CONTAINS[c] "SystemPolicyAppBundles" OR eventMessage CONTAINS[c] "prevented from modifying")';
-let child, server, stream, streamText = '', taskdeskOutput = '';
-let browserReady = false, requestPanel = false, panelReply = null;
+let child, helperProcess, server, stream, streamText = '', taskdeskOutput = '';
+let browserReady = false, requestPanel = false, panelReply = null, pollCount = 0;
+const nativeHelper = '/Applications/Taskdesk.app/Contents/Resources/app/electron/taskdesk-allow';
 
 async function mark(label) {
   const time = Date.now();
@@ -50,8 +51,8 @@ function overlaps(rect, pos) {
   return pos[0] >= rect[0] && pos[0] < rect[0] + rect[2] && pos[1] >= rect[1] && pos[1] < rect[1] + rect[3];
 }
 async function listViolationWindow() {
-  const out = await exec('/usr/bin/sudo', ['/usr/bin/log','show','--last','4m','--info','--debug','--style','ndjson','--predicate',predicate], {
-    timeout: 20000, maxBuffer: 4 * 1024 * 1024,
+  const out = await exec('/usr/bin/sudo', ['/usr/bin/log','show','--last','90s','--info','--debug','--style','ndjson','--predicate',predicate], {
+    timeout: 45000, maxBuffer: 4 * 1024 * 1024,
   });
   return out.stdout;
 }
@@ -78,8 +79,10 @@ try {
 
     if (req.url === '/probe-command') {
       browserReady = true;
-      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(requestPanel));
+      pollCount++;
+      return res.writeHead(200, { 'content-type': 'application/json', 'cache-control':'no-store' }).end(JSON.stringify(requestPanel));
     }
+    if (req.url === '/probe-invoked') { console.log('Renderer reached permission invocation'); return res.writeHead(204).end(); }
     if (req.url?.startsWith('/probe-reply?')) {
       panelReply = new URL(req.url, 'http://localhost').searchParams.get('value');
       return res.writeHead(204).end();
@@ -92,6 +95,7 @@ try {
             const command = await (await fetch('/probe-command')).json();
             if (!command) { setTimeout(probe, 200); return; }
             let result;
+            await fetch('/probe-invoked');
             try { result = await window.taskdeskApp.askPermission('cua'); }
             catch (error) { result = String(error); }
             await fetch('/probe-reply?value=' + encodeURIComponent(result));
@@ -114,8 +118,27 @@ try {
   await delay(5000);
   await mark('idle permission panel');
   requestPanel = true;
-  const response = await until(() => panelReply, 'Signed Taskdesk did not acknowledge permission IPC', 14000);
-  if (response !== 'true') throw new Error('Taskdesk did not start its Cua Driver helper: ' + response);
+
+  let route = 'Taskdesk IPC';
+  try {
+    const response = await until(() => panelReply, 'Signed Taskdesk did not acknowledge permission IPC', 5500);
+    if (response !== 'true') throw new Error('Taskdesk did not start its Cua Driver helper: ' + response);
+  } catch (error) {
+    console.error(error.message, 'fixture polls:', pollCount);
+    const alreadyRunning = (await exec('/usr/bin/pgrep', ['-fl','taskdesk-allow']).catch(() => ({ stdout:'' }))).stdout.trim();
+    if (alreadyRunning) {
+      console.log('Taskdesk helper is already running:', alreadyRunning);
+    } else {
+      route = 'signed helper launched directly (different parent attribution)';
+      await mark('idle permission panel, direct helper fallback');
+      helperProcess = spawn(nativeHelper, ['--steps','accessibility,screenRecording','--app','/Applications/CuaDriver.app',
+        '--name','Cua Driver','--cua','/Applications/CuaDriver.app/Contents/MacOS/cua-driver'],
+        { stdio:['ignore','pipe','pipe'] });
+      helperProcess.on('error', error => { taskdeskOutput += '[allow] ' + error.message + '\\n'; });
+      for (const s of [helperProcess.stdout, helperProcess.stderr]) s.on('data', d => { taskdeskOutput += '[allow] ' + d; });
+    }
+  }
+  console.log('Permission helper launch route:', route);
   const visible = await until(async () => {
     const state = relevant(await snap());
     return state.settingsFrontmost && state.settings.length && state.helper.length && state;
@@ -170,7 +193,8 @@ try {
   summarize(streamText + '\n' + historical);
   writeFileSync(path.join(results,'phases.json'), JSON.stringify(phases,null,2));
   console.log('Captured raw log lines:', streamText.split('\n').length, historical.split('\n').length);
-  console.log('Helper activity:', taskdeskOutput.split('\n').filter(line => /\[allow\]|\[cua\]|Error/.test(line)).slice(-35).join('\n'));
+  console.log('Helper activity:', taskdeskOutput.split('\n').slice(-35).join('\n'));
+  helperProcess?.kill('SIGTERM');
   child?.kill('SIGTERM');
   if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
   setTimeout(() => process.exit(process.exitCode || 0), 300).unref();
