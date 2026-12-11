@@ -38,7 +38,12 @@ const asset = readdirSync('dist/assets').find(name => /^index-.*\.js$/.test(name
 if (!asset) throw new Error('Built app entry missing');
 const assetPath = 'dist/assets/' + asset;
 writeFileSync(assetPath, fixture + '\n' + readFileSync(assetPath, 'utf8'));
-appendFileSync('electron/main.cjs', `
+const desktopEntry = 'electron/main.cjs';
+const desktopSource = readFileSync(desktopEntry, 'utf8');
+const normalShow = "win.once('ready-to-show', () => {\n    win.setBounds(startBounds());\n    win.show();";
+if (!desktopSource.includes(normalShow)) throw new Error('Startup window hook changed');
+writeFileSync(desktopEntry, desktopSource.replace(normalShow, normalShow.replace('win.show();', 'win.showInactive();')));
+appendFileSync(desktopEntry, `
 app.on('browser-window-created', (_event, window) => {
   window.on('focus', () => console.log('[1438] window focused'));
   window.on('blur', () => console.log('[1438] window blurred'));
@@ -71,6 +76,7 @@ async function debugPort() {
 }
 
 async function run(url, action) {
+  await exec('/usr/bin/open', ['-a', 'Finder']);
   const port = await debugPort();
   const child = spawn(electron, ['--remote-debugging-port=' + port, 'electron/main.cjs'], {
     env: { ...process.env, TASKDESK_URL: url, TASKDESK_LOCAL_SERVICE: '0' },
@@ -86,6 +92,7 @@ async function run(url, action) {
     }, 'Electron did not load the settings page');
     socket = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+    await exec('/usr/bin/open', ['-a', 'Finder']);
     let id = 0;
     const pending = new Map();
     socket.onmessage = ({ data }) => {
@@ -104,6 +111,7 @@ async function run(url, action) {
       if (response.error || response.result.exceptionDetails) throw new Error(JSON.stringify(response.error || response.result.exceptionDetails));
       return response.result.result.value;
     }
+    const inactiveAt = await until(() => evaluate(() => !document.hasFocus() && { age: Math.round(performance.now()) }), 'Taskdesk never lost focus after Finder activation');
     if (action === 'Sign in again') {
       await until(() => evaluate(() => {
         const menu = document.querySelector('.pcard-menu button[aria-label*="probe@example.invalid"]');
@@ -114,7 +122,7 @@ async function run(url, action) {
     }
     const point = await until(() => evaluate(label => {
       const button = [...document.querySelectorAll('button')].find(button => button.textContent.trim().startsWith(label));
-      if (!button || !window.issue1438 || performance.now() < 3000) return null;
+      if (!button || !window.issue1438 || document.hasFocus() || performance.now() < 3000) return null;
       const rect = button.getBoundingClientRect();
       const x = Math.round(rect.x + rect.width / 2), y = Math.round(rect.y + rect.height / 2);
       if (document.elementFromPoint(x, y)?.closest('button') !== button) return null;
@@ -124,16 +132,17 @@ async function run(url, action) {
     if (!bounds) throw new Error('Electron did not report native content bounds');
     const actualPID = child.pid;
     const click = await exec(nativeClick, [String(Number(bounds[1]) + point.x), String(Number(bounds[2]) + point.y), String(actualPID)]);
-    console.log(action, 'time since navigation', point.age, 'ms', click.stdout.trim());
+    console.log(action, 'confirmed unfocused at', inactiveAt.age, 'ms and clicked at', point.age, 'ms from navigation.', click.stdout.trim());
     await delay(400);
     const result = await evaluate(() => ({
       events: window.issue1438.events, loginRequests: window.issue1438.loginRequests,
       emailInput: !!document.querySelector('input[type="email"]'), origin: performance.timeOrigin,
     }));
     const preload = output.includes('[1438] preload received mousedown');
+    const focusedAfter = output.includes('[1438] window focused');
     const trustedClick = result.events.some(event => event.type === 'click' && event.trusted && event.label?.startsWith(action));
     const effect = action === 'Sign in again' ? result.loginRequests === 1 : result.emailInput;
-    console.log(JSON.stringify({ action, before: point, preload, trustedClick, effect, result }));
+    console.log(JSON.stringify({ action, inactiveAt, before: point, preload, focusedAfter, trustedClick, effect, result }));
     if (point.age > 5000) throw new Error('Click was outside the reported 3–5 s window');
     if (!preload || !trustedClick || !effect || result.origin !== point.origin) throw new Error('Native input did not complete the expected path');
     return true;

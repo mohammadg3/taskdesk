@@ -17,8 +17,12 @@ let covering = onscreen.filter { info in
     return rect.contains(point)
 }
 let coveringPID = covering.first?[kCGWindowOwnerPID as String] as? Int32
-print("WindowServer displays=\(NSScreen.screens.count) eventPostingPreflight=\(CGPreflightPostEventAccess()) targetFrontmost=\(app.isActive) targetOwnsPoint=\(coveringPID == pid)")
+print("WindowServer displays=\(NSScreen.screens.count) eventPostingPreflight=\(CGPreflightPostEventAccess()) frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown") targetFrontmost=\(app.isActive) targetOwnsPoint=\(coveringPID == pid)")
 guard coveringPID == pid else { exit(3) }
+guard !app.isActive, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else {
+    fputs("Probe requires Finder frontmost and Taskdesk inactive before posting\n", stderr)
+    exit(4)
+}
 for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else {
         fatalError("could not create native mouse event")
