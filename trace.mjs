@@ -10,11 +10,11 @@ const exec = promisify(execFile);
 const pointer = process.argv[2];
 const phases = [];
 const source = '/Applications/Taskdesk.app/Contents/MacOS/Taskdesk';
-const expected = '/Applications/CuaDriver.app/Contents/MacOS/cua-driver';
 const results = path.join(process.env.RUNNER_TEMP, 'taskdesk-1538');
 mkdirSync(results, { recursive: true });
-const predicate = 'eventMessage CONTAINS[c] "SystemPolicyAppBundles" OR eventMessage CONTAINS[c] "prevented from modifying"';
-let child, server, socket, stream, streamText = '', taskdeskOutput = '';
+const predicate = 'process != "log" AND (eventMessage CONTAINS[c] "SystemPolicyAppBundles" OR eventMessage CONTAINS[c] "prevented from modifying")';
+let child, server, stream, streamText = '', taskdeskOutput = '';
+let browserReady = false, requestPanel = false, panelReply = null;
 
 async function mark(label) {
   const time = Date.now();
@@ -75,41 +75,47 @@ try {
   stream.stderr.on('data', d => { if (streamText.length < 1000) console.log(String(d).trim()); });
   server = createServer((req, res) => {
     if (req.url === '/api/version') return res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-    res.writeHead(200, { 'content-type':'text/html' }).end('<!doctype html><html data-live="1"><title>Taskdesk 1538 fixture</title><main>Permission panel trace</main></html>');
+
+    if (req.url === '/probe-command') {
+      browserReady = true;
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(requestPanel));
+    }
+    if (req.url?.startsWith('/probe-reply?')) {
+      panelReply = new URL(req.url, 'http://localhost').searchParams.get('value');
+      return res.writeHead(204).end();
+    }
+    res.writeHead(200, { 'content-type':'text/html' }).end(`<!doctype html>
+      <html data-live="1"><title>Taskdesk 1538 fixture</title><main>Permission panel trace</main>
+      <script>
+        async function probe() {
+          try {
+            const command = await (await fetch('/probe-command')).json();
+            if (!command) { setTimeout(probe, 200); return; }
+            let result;
+            try { result = await window.taskdeskApp.askPermission('cua'); }
+            catch (error) { result = String(error); }
+            await fetch('/probe-reply?value=' + encodeURIComponent(result));
+          } catch (error) {
+            setTimeout(probe, 250);
+          }
+        }
+        probe();
+      </script></html>`);
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + server.address().port;
-  const portProbe = createServer().listen(0, '127.0.0.1');
-  await once(portProbe, 'listening');
-  const debug = portProbe.address().port;
-  await new Promise(resolve => portProbe.close(resolve));
   await mark('desktop baseline, panel closed');
-  child = spawn(source, [`--remote-debugging-port=${debug}`, `--user-data-dir=${path.join(results, 'profile')}`], {
+  child = spawn(source, [`--user-data-dir=${path.join(results, 'profile')}`], {
     env: { ...process.env, TASKDESK_URL: url, TASKDESK_LOCAL_SERVICE:'0', TASKDESK_CUA_UPDATE:'0', CUA_DRIVER_RS_TELEMETRY_ENABLED:'0', DO_NOT_TRACK:'1' },
     stdio: ['ignore','pipe','pipe'],
   });
   for (const s of [child.stdout, child.stderr]) s.on('data', d => { taskdeskOutput += d; });
-  const target = await until(async () => (await (await fetch('http://127.0.0.1:' + debug + '/json/list')).json()).find(page => page.type === 'page' && page.url.startsWith(url)), 'Signed Taskdesk did not load the localhost fixture', 20000);
-  socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve,reject) => { socket.onopen=resolve; socket.onerror=reject; });
-  async function evaluate() {
-    return new Promise((resolve,reject) => {
-      const timer = setTimeout(() => reject(new Error('permission IPC timed out')), 4500);
-      socket.onmessage = ({data}) => {
-        const m = JSON.parse(data);
-        if (m.id !== 1) return;
-        clearTimeout(timer);
-        if (m.result.exceptionDetails) reject(new Error(JSON.stringify(m.result.exceptionDetails)));
-        else resolve(m.result.result.value);
-      };
-      socket.send(JSON.stringify({ id:1, method:'Runtime.evaluate', params: {
-        expression:"window.taskdeskApp.askPermission('cua')", awaitPromise:true, returnByValue:true,
-      } }));
-    });
-  }
+  await until(() => browserReady, 'Signed Taskdesk did not run the localhost fixture', 20000);
   await delay(5000);
   await mark('idle permission panel');
-  if (await evaluate() !== true) throw new Error('Taskdesk did not start its Cua Driver helper');
+  requestPanel = true;
+  const response = await until(() => panelReply, 'Signed Taskdesk did not acknowledge permission IPC', 14000);
+  if (response !== 'true') throw new Error('Taskdesk did not start its Cua Driver helper: ' + response);
   const visible = await until(async () => {
     const state = relevant(await snap());
     return state.settingsFrontmost && state.settings.length && state.helper.length && state;
@@ -163,9 +169,9 @@ try {
   writeFileSync(path.join(results,'unified-log.ndjson'), streamText + '\n' + historical);
   summarize(streamText + '\n' + historical);
   writeFileSync(path.join(results,'phases.json'), JSON.stringify(phases,null,2));
+  console.log('Captured raw log lines:', streamText.split('\n').length, historical.split('\n').length);
   console.log('Helper activity:', taskdeskOutput.split('\n').filter(line => /\[allow\]|\[cua\]|Error/.test(line)).slice(-35).join('\n'));
-  socket?.close();
   child?.kill('SIGTERM');
-  if (server) await new Promise(resolve => server.close(resolve));
+  if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
   setTimeout(() => process.exit(process.exitCode || 0), 300).unref();
 }
