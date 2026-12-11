@@ -139,12 +139,17 @@ try {
     }
   }
   console.log('Permission helper launch route:', route);
+  const workers = await exec('/usr/bin/pgrep', ['-fl','taskdesk-allow|cua-driver']).catch(() => ({ stdout:'' }));
+  console.log('Permission helpers:', workers.stdout.trim());
+  await mark('launching the Accessibility pane through LaunchServices');
+  await exec('/usr/bin/open', ['-a','/System/Applications/System Settings.app','x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'], { timeout: 12000 });
+  await mark('waiting for the idle drag panel');
   let lastSnapshot;
   const visible = await until(async () => {
     lastSnapshot = await snap();
     const state = relevant(lastSnapshot);
     return state.settingsFrontmost && state.settings.length && state.helper.length && state;
-  }, 'System Settings or the permission panel was not visible').catch(error => {
+  }, 'System Settings or the permission panel was not visible', 23000).catch(error => {
     console.log('Last native snapshot:', JSON.stringify(lastSnapshot));
     throw error;
   });
