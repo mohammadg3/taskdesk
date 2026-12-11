@@ -1,0 +1,37 @@
+name: Taskdesk 1438 macOS native input
+on:
+  push:
+    branches: [codex/verify-1438-macos]
+permissions:
+  contents: read
+jobs:
+  native-click:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: taskdeskdev/taskdesk
+          ref: ab16c7b70738f745e3cd37b5df822c873b7f01f5
+          path: taskdesk
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Build reported source
+        working-directory: taskdesk
+        run: |
+          sw_vers
+          npm install --global pnpm@10.34.9
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Send clicks through the macOS WindowServer
+        run: |
+          swiftc native-click.swift -o "$RUNNER_TEMP/native-click"
+          cp probe.mjs taskdesk/issue-1438-probe.mjs
+          cd taskdesk
+          node issue-1438-probe.mjs "$RUNNER_TEMP/native-click"
+
