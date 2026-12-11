@@ -36,4 +36,3 @@ driver='https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.73.6'
   codesign --verify --deep --strict -R '=identifier "com.trycua.driver" and anchor apple generic and certificate leaf[subject.OU] = "YCK386LBJ7"' /Applications/CuaDriver.app
   defaults read /Applications/CuaDriver.app/Contents/Info CFBundleShortVersionString
 )
-

@@ -21,4 +21,3 @@ jobs:
         run: |
           swiftc pointer.swift -o "$RUNNER_TEMP/taskdesk-pointer"
           node trace.mjs "$RUNNER_TEMP/taskdesk-pointer"
-

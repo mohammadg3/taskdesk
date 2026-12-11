@@ -169,5 +169,3 @@ try {
   if (server) await new Promise(resolve => server.close(resolve));
   setTimeout(() => process.exit(process.exitCode || 0), 300).unref();
 }
-
-
