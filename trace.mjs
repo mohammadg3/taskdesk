@@ -115,7 +115,17 @@ try {
   });
   for (const s of [child.stdout, child.stderr]) s.on('data', d => { taskdeskOutput += d; });
   await until(() => browserReady, 'Signed Taskdesk did not run the localhost fixture', 20000);
-  await delay(5000);
+
+  await mark('warming up System Settings before starting the helper');
+  await exec('/usr/bin/open', ['/System/Applications/System Settings.app'], { timeout: 12000 });
+  let warmSnapshot;
+  await until(async () => {
+    warmSnapshot = await snap();
+    return relevant(warmSnapshot).settings.length;
+  }, 'System Settings never produced a visible window on the hosted runner', 65000).catch(error => {
+    console.log('System Settings warm-up snapshot:', JSON.stringify(warmSnapshot));
+    throw error;
+  });
   await mark('idle permission panel');
   requestPanel = true;
 

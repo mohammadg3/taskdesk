@@ -32,7 +32,7 @@ func snapshot() {
         }
     }
     var nodes: [[String: Any]] = []
-    if let settings = settings, AXIsProcessTrusted() {
+    if let settings = settings, AXIsProcessTrusted(), relevant.contains(where: { ($0["pid"] as? Int32) == settings.processIdentifier }) {
         var left = 750
         func visit(_ node: AXUIElement, _ depth: Int) {
             guard depth < 15, left > 0 else { return }
@@ -49,7 +49,9 @@ func snapshot() {
             let children: [AXUIElement] = attribute(node, kAXChildrenAttribute as CFString) ?? []
             for child in children { visit(child, depth + 1) }
         }
-        visit(AXUIElementCreateApplication(settings.processIdentifier), 0)
+        let root = AXUIElementCreateApplication(settings.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.25)
+        visit(root, 0)
     }
     let reply: [String: Any] = ["windows": relevant, "nodes": nodes, "axTrusted": AXIsProcessTrusted(),
         "postAllowed": CGPreflightPostEventAccess(), "settingsFrontmost": settings?.isActive ?? false]
