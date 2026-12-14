@@ -1,0 +1,57 @@
+name: Taskdesk 3124 password save regression
+on:
+  push:
+    branches: [codex/verify-3124-password-flush]
+permissions:
+  contents: read
+jobs:
+  shared-queue:
+    name: Concurrent iPhone and AutoFill queue regression
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run the shared Swift queue regression
+        run: |
+          mkdir -p "$RUNNER_TEMP/queue/Sources/Taskdesk" "$RUNNER_TEMP/queue/Tests/TaskdeskTests"
+          cp changes/ios/Taskdesk/PasswordSaveQueue.swift "$RUNNER_TEMP/queue/Sources/Taskdesk/"
+          cp changes/ios/TaskdeskTests/PasswordFlushTests.swift "$RUNNER_TEMP/queue/Tests/TaskdeskTests/"
+          cp Package.swift "$RUNNER_TEMP/queue/"
+          swift test --package-path "$RUNNER_TEMP/queue" --filter PasswordFlushTests
+  iphone:
+    name: iPhone simulator regression and AutoFill build
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: taskdeskdev/taskdesk
+          ref: d268b8cf10640e3cb0f33af782ea01d083c9e22c
+          path: taskdesk
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Prepare the normal Taskdesk iOS project
+        run: |
+          cp -R changes/ios/. taskdesk/ios/
+          cd taskdesk
+          npm install --global pnpm
+          pnpm install --frozen-lockfile
+          command -v xcodegen >/dev/null || brew install xcodegen
+          scripts/onepassword-sdk-ios.sh
+          scripts/mesh-ios.sh
+      - name: Build the app and embedded AutoFill extension and test the race
+        working-directory: taskdesk/ios
+        run: |
+          TASKDESK_TEAM="" TASKDESK_ENTITLEMENTS="" TASKDESK_BUNDLE_ID=dev.taskdesk.mobile xcodegen generate --quiet
+          DEV="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(x["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "iOS" in k for x in v if x["name"].startswith(("iPhone 16", "iPhone 17"))))')"
+          xcrun simctl boot "$DEV" || true
+          xcodebuild test -project Taskdesk.xcodeproj -scheme Taskdesk -destination "id=$DEV" -parallel-testing-enabled NO -only-testing:TaskdeskTests/PasswordFlushTests CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= -resultBundlePath "$RUNNER_TEMP/3124.xcresult"
